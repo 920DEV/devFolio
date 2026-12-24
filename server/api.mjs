@@ -36,6 +36,7 @@ function sendJson(response, status, body) {
     "x-content-type-options": "nosniff",
   });
   response.end(JSON.stringify(body));
+  return true;
 }
 
 async function readJson(request) {
@@ -86,7 +87,7 @@ function embeddingEndpoint(model, method) {
 
 async function requestGeminiEmbeddings(method, body) {
   const { apiKey, model } = getGeminiConfig();
-  const response = await fetch(embeddingEndpoint(model, method), {
+  const response = await fetchGeminiWithRetry(embeddingEndpoint(model, method), {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -94,7 +95,7 @@ async function requestGeminiEmbeddings(method, body) {
     },
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(45_000),
-  });
+  }, "Gemini embeddings");
   if (!response.ok) {
     const details = (await response.text()).slice(0, 1_000);
     throw new Error(`Gemini embeddings returned ${response.status}: ${details}`);
@@ -156,7 +157,7 @@ async function generateWithGemini(prompt) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Set GEMINI_API_KEY on the server to enable hosted answers.");
   const model = process.env.GEMINI_MODEL ?? "gemini-flash-latest";
-  const response = await fetch(
+  const response = await fetchGeminiWithRetry(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {
       method: "POST",
@@ -171,6 +172,7 @@ async function generateWithGemini(prompt) {
       }),
       signal: AbortSignal.timeout(45_000),
     },
+    "Gemini generation",
   );
   if (!response.ok) {
     const details = (await response.text()).slice(0, 1_000);
@@ -195,6 +197,21 @@ async function answerQuestion(question) {
     answer,
     sources: passages.map(({ section, text }) => ({ section, excerpt: text.slice(0, 240) })),
   };
+}
+
+async function fetchGeminiWithRetry(url, options, operationName) {
+  const retryStatuses = new Set([429, 500, 502, 503, 504]);
+
+  for (let attempt = 1; attempt <= 3; attempt += 1) {
+    const response = await fetch(url, options);
+    if (response.ok || !retryStatuses.has(response.status) || attempt === 3) {
+      return response;
+    }
+
+    const delayMs = 500 * 2 ** (attempt - 1);
+    console.warn(`[resume-assistant] ${operationName} returned ${response.status}; retrying in ${delayMs}ms (${attempt}/3)`);
+    await new Promise((resolve) => setTimeout(resolve, delayMs));
+  }
 }
 
 export async function handleApiRequest(request, response) {

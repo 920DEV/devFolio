@@ -24,7 +24,7 @@ const server = createServer(async (request, response) => {
     const pathname = decodeURIComponent(new URL(request.url ?? "/", "http://localhost").pathname);
     let filePath = path.resolve(staticRoot, `.${pathname}`);
     if (filePath !== staticRoot && !filePath.startsWith(`${staticRoot}${path.sep}`)) {
-      response.writeHead(403).end("Forbidden");
+      if (!response.headersSent) response.writeHead(403).end("Forbidden");
       return;
     }
     try {
@@ -35,8 +35,13 @@ const server = createServer(async (request, response) => {
     const content = await readFile(filePath);
     response.writeHead(200, { "content-type": contentTypes[path.extname(filePath)] ?? "application/octet-stream" });
     response.end(content);
-  } catch {
-    response.writeHead(500).end("Server error");
+  } catch (error) {
+    console.error("[server]", error);
+    if (!response.headersSent) {
+      response.writeHead(500).end("Server error");
+    } else {
+      response.end();
+    }
   }
 });
 
