@@ -21,7 +21,7 @@ const BUBBLE_VISIBLE_MS = 2400;
 // Exporters name clips all kinds of ways ("Waving", "wave_hello", "Armature|Wave"),
 // so we match case-insensitively against a few common hints rather than an exact name.
 const WAVE_NAME_HINTS = ["wave", "greet", "hello", "hi"];
-const IDLE_NAME_HINTS = ["idle", "breath", "stand"];
+const IDLE_NAME_HINTS = ["typing", "keyboard", "idle", "breath", "stand"];
 const HEAD_BONE_NAMES = ["Head", "head", "mixamorigHead", "Bip01_Head", "HeadTop_End"];
 
 function pickClip(clips: THREE.AnimationClip[], hints: string[], explicitName?: string) {
@@ -103,7 +103,8 @@ export function AvatarScene({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(28, 1, 0.1, 100);
-    camera.position.set(0, 1.35, 3.6);
+    camera.position.set(4.6, 3.7, -1.2);
+    camera.lookAt(0, 1.55, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -128,11 +129,11 @@ export function AvatarScene({
       map: glowTexture,
       color: accentRef.current,
       transparent: true,
-      opacity: 0.4,
+      opacity: 0.55,
       depthWrite: false,
     });
     const glow = new THREE.Sprite(glowMaterial);
-    glow.scale.set(3.6, 3.6, 1);
+    glow.scale.set(2.8, 2.8, 1);
     glow.position.set(0, 1.2, -1.2);
     root.add(glow);
 
@@ -183,9 +184,10 @@ export function AvatarScene({
         modelRoot.scale.setScalar(scale);
         modelRoot.position.set(
           -center.x * scale,
-          -box.min.y * scale - targetHeight * 0.62,
+          -box.min.y * scale,
           -center.z * scale,
         );
+        modelRoot.rotation.y = Math.PI / 4;
 
         root.add(modelRoot);
         headBone = findHeadBone(modelRoot);
@@ -199,6 +201,14 @@ export function AvatarScene({
             idleAction = mixer.clipAction(idleClip);
             idleAction.play();
           }
+
+          gltf.animations
+            .filter((clip) => /^key\d+$/i.test(clip.name))
+            .forEach((clip) => {
+              const keyAction = mixer!.clipAction(clip);
+              keyAction.setLoop(THREE.LoopRepeat, Infinity);
+              keyAction.play();
+            });
 
           if (waveClip) {
             waveAction = mixer.clipAction(waveClip);
@@ -248,15 +258,13 @@ export function AvatarScene({
     const currentRotation = { x: 0, y: 0 };
 
     const handlePointerMove = (event: PointerEvent) => {
-      const spanX = Math.max(window.innerWidth / 2, 1);
-      const spanY = Math.max(window.innerHeight / 2, 1);
       const rect = host.getBoundingClientRect();
       const cx = rect.left + rect.width / 2;
       const cy = rect.top + rect.height / 2;
-      pointer.x = Math.max(-1, Math.min(1, (event.clientX - cx) / spanX));
-      pointer.y = Math.max(-1, Math.min(1, (event.clientY - cy) / spanY));
-      targetRotation.y = pointer.x * 0.5;
-      targetRotation.x = -pointer.y * 0.2;
+      pointer.x = Math.max(-1, Math.min(1, (event.clientX - cx) / Math.max(rect.width / 2, 1)));
+      pointer.y = Math.max(-1, Math.min(1, (event.clientY - cy) / Math.max(rect.height / 2, 1)));
+      targetRotation.y = pointer.x * 0.24;
+      targetRotation.x = -pointer.y * 0.12;
     };
     window.addEventListener("pointermove", handlePointerMove);
     cleanupFns.push(() => window.removeEventListener("pointermove", handlePointerMove));
@@ -284,15 +292,16 @@ export function AvatarScene({
       const tSec = performance.now() * 0.001;
       mixer?.update(delta);
 
-      currentRotation.x += (targetRotation.x - currentRotation.x) * 0.06;
-      currentRotation.y += (targetRotation.y - currentRotation.y) * 0.06;
+      const rotationEase = 1 - Math.exp(-Math.min(delta, 0.1) * 4.2);
+      currentRotation.x += (targetRotation.x - currentRotation.x) * rotationEase;
+      currentRotation.y += (targetRotation.y - currentRotation.y) * rotationEase;
 
       if (headBone) {
         // Turn the head/neck bone directly if the model is rigged, plus a
         // gentler turn of the whole body for a natural look.
         headBone.rotation.y = currentRotation.y * 0.7;
         headBone.rotation.x = currentRotation.x * 0.5;
-        root.rotation.y = currentRotation.y * 0.12;
+        root.rotation.y = currentRotation.y * 0.18;
       } else {
         // No skeleton found — just turn the whole model.
         root.rotation.y = currentRotation.y;
@@ -301,10 +310,10 @@ export function AvatarScene({
 
       root.position.y = Math.sin(tSec * 0.9) * 0.03;
 
-      glow.material.color.lerp(accentRef.current, 0.04);
-      rimLight.color.lerp(accentRef.current, 0.04);
+      glow.material.color.lerp(accentRef.current, 0.09);
+      rimLight.color.lerp(accentRef.current, 0.08);
       const glowPulse = 1 + Math.sin(tSec * 1.4) * 0.05;
-      glow.scale.set(3.6 * glowPulse, 3.6 * glowPulse, 1);
+      glow.scale.set(2.8 * glowPulse, 2.8 * glowPulse, 1);
 
       stars.rotation.y = tSec * 0.015;
 

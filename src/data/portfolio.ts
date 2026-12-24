@@ -10,7 +10,7 @@ export const profile: Profile = {
   linkedin: "https://linkedin.com/in/dev-choudhary-150551207",
   tagline: "Java, Spring Boot, React, AWS",
   summary:
-    "Software engineer building scalable backend systems and full-stack tools for enterprise teams, with production work across Cisco Systems and JPMorgan Chase.",
+    "Software engineer building enterprise backend and full-stack systems for Cisco Systems and JPMorgan Chase, with measurable improvements to data-write latency and content delivery.",
 };
 
 export const orbitNodes: OrbitNode[] = [
@@ -29,7 +29,7 @@ export const orbitNodes: OrbitNode[] = [
     id: "dashboard",
     label: "Data Dashboard",
     orbit: "React cockpit",
-    value: "50% built",
+    value: "React + Redux",
     detail:
       "Customer data visualization dashboard for enterprise teams using React and Redux.",
     tech: ["React", "Redux", "REST APIs"],

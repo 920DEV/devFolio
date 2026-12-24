@@ -11,29 +11,23 @@ type AchievementRingProps = {
 };
 
 export function AchievementRing({ items, activeId, onSelect }: AchievementRingProps) {
-  const step = 360 / items.length;
-
   return (
     <div className="achievement-ring" role="list" aria-label="Systems and achievements">
-      {items.map((item, index) => {
-        const angle = step * index - 90;
+      {items.map((item) => {
         const Icon = nodeIcons[item.id];
         const isActive = item.id === activeId;
 
         return (
           <div
-            className="ring-slot"
+            className={`ring-slot ring-slot-${item.id}`}
             key={item.id}
-            style={{
-              transform: `rotate(${angle}deg) translate(var(--ring-radius)) rotate(${-angle}deg)`,
-            }}
           >
             <button
               type="button"
               className={isActive ? "ring-card is-active" : "ring-card"}
               style={{ "--accent": item.color } as AccentStyle}
-              onMouseEnter={() => onSelect(item.id)}
               onFocus={() => onSelect(item.id)}
+              onMouseEnter={() => onSelect(item.id)}
               onClick={() => onSelect(item.id)}
               role="listitem"
               aria-pressed={isActive}

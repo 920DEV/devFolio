@@ -1,11 +1,7 @@
 import { readFile } from "node:fs/promises";
 
 const resumePath = new URL("../public/Dev_Choudhary_Resume.tex", import.meta.url);
-const stopWords = new Set([
-  "about", "and", "are", "can", "did", "does", "for", "from", "have", "how",
-  "into", "is", "me", "my", "of", "the", "this", "tell", "that", "was", "were",
-  "what", "when", "where", "which", "who", "with", "work", "your", "person",
-]);
+export const MIN_RETRIEVAL_SCORE = 0.38;
 
 function cleanLatex(value) {
   return value
@@ -70,30 +66,31 @@ export async function loadResumePassages() {
   return parseResume(await readFile(resumePath, "utf8"));
 }
 
-function tokenize(text) {
-  return text
-    .toLowerCase()
-    .match(/[a-z0-9+#.]+/g)
-    ?.filter((token) => token.length > 1 && !stopWords.has(token)) ?? [];
+export function cosineSimilarity(left, right) {
+  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length || left.length === 0) {
+    return -1;
+  }
+
+  let dotProduct = 0;
+  let leftMagnitude = 0;
+  let rightMagnitude = 0;
+  for (let index = 0; index < left.length; index += 1) {
+    dotProduct += left[index] * right[index];
+    leftMagnitude += left[index] ** 2;
+    rightMagnitude += right[index] ** 2;
+  }
+
+  if (leftMagnitude === 0 || rightMagnitude === 0) return -1;
+  return dotProduct / Math.sqrt(leftMagnitude * rightMagnitude);
 }
 
-export function retrievePassages(question, passages, limit = 4) {
-  const queryTerms = [...new Set(tokenize(question))];
-  if (queryTerms.length === 0) return [];
-
-  const ranked = passages.map((passage) => {
-    const terms = tokenize(`${passage.section} ${passage.text}`);
-    const frequencies = new Map();
-    for (const term of terms) frequencies.set(term, (frequencies.get(term) ?? 0) + 1);
-    const score = queryTerms.reduce((total, term) => {
-      const frequency = frequencies.get(term) ?? 0;
-      return total + (frequency > 0 ? 1 + Math.log1p(frequency) : 0);
-    }, 0);
-    return { ...passage, score, matchedTerms: queryTerms.filter((term) => frequencies.has(term)).length };
-  });
-
-  return ranked
-    .filter((passage) => passage.matchedTerms > 0)
+export function retrieveEmbeddedPassages(queryEmbedding, passages, limit = 4, minScore = MIN_RETRIEVAL_SCORE) {
+  return passages
+    .map((passage) => ({
+      ...passage,
+      score: cosineSimilarity(queryEmbedding, passage.embedding),
+    }))
+    .filter((passage) => passage.score >= minScore)
     .sort((left, right) => right.score - left.score)
     .slice(0, limit);
 }

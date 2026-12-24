@@ -1,10 +1,12 @@
 import { readFile } from "node:fs/promises";
-import { loadResumePassages, retrievePassages } from "./rag.mjs";
+import { loadResumePassages, retrieveEmbeddedPassages } from "./rag.mjs";
 
 const rateLimits = new Map();
 const windowMs = 60_000;
 const requestLimit = 12;
 const fallbackAnswer = "I couldn't find that information in Dev's resume.";
+const embeddingDimensions = 3072;
+let resumeIndexPromise;
 
 async function loadLocalEnv() {
   try {
@@ -69,6 +71,87 @@ function makePrompt(question, passages) {
   ].join("\n\n");
 }
 
+function getGeminiConfig() {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("Set GEMINI_API_KEY on the server to enable hosted answers.");
+  return {
+    apiKey,
+    model: process.env.GEMINI_EMBEDDING_MODEL ?? "gemini-embedding-001",
+  };
+}
+
+function embeddingEndpoint(model, method) {
+  return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:${method}`;
+}
+
+async function requestGeminiEmbeddings(method, body) {
+  const { apiKey, model } = getGeminiConfig();
+  const response = await fetch(embeddingEndpoint(model, method), {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-goog-api-key": apiKey,
+    },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(45_000),
+  });
+  if (!response.ok) {
+    const details = (await response.text()).slice(0, 1_000);
+    throw new Error(`Gemini embeddings returned ${response.status}: ${details}`);
+  }
+  return response.json();
+}
+
+async function createResumeIndex() {
+  const passages = await loadResumePassages();
+  const { model } = getGeminiConfig();
+  const result = await requestGeminiEmbeddings("batchEmbedContents", {
+    requests: passages.map((passage) => ({
+      model: `models/${model}`,
+      content: { parts: [{ text: passage.text }] },
+      embedContentConfig: {
+        taskType: "RETRIEVAL_DOCUMENT",
+        title: passage.section,
+      },
+    })),
+  });
+  if (!Array.isArray(result.embeddings) || result.embeddings.length !== passages.length) {
+    throw new Error("Gemini returned an incomplete résumé embedding index.");
+  }
+  if (result.embeddings.some(({ values }) => !Array.isArray(values) || values.length !== embeddingDimensions)) {
+    throw new Error("Gemini returned an invalid résumé embedding vector.");
+  }
+
+  return passages.map((passage, index) => ({
+    ...passage,
+    embedding: result.embeddings[index]?.values,
+  }));
+}
+
+async function getResumeIndex() {
+  if (!resumeIndexPromise) {
+    resumeIndexPromise = createResumeIndex().catch((error) => {
+      resumeIndexPromise = undefined;
+      throw error;
+    });
+  }
+  return resumeIndexPromise;
+}
+
+async function embedQuestion(question) {
+  const result = await requestGeminiEmbeddings("embedContent", {
+    content: { parts: [{ text: question }] },
+    embedContentConfig: {
+      taskType: "RETRIEVAL_QUERY",
+    },
+  });
+  const embedding = result.embedding?.values;
+  if (!Array.isArray(embedding) || embedding.length !== embeddingDimensions) {
+    throw new Error("Gemini returned an invalid question embedding.");
+  }
+  return embedding;
+}
+
 async function generateWithGemini(prompt) {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) throw new Error("Set GEMINI_API_KEY on the server to enable hosted answers.");
@@ -84,7 +167,7 @@ async function generateWithGemini(prompt) {
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: "You are a careful assistant that answers only from supplied resume evidence." }] },
         contents: [{ role: "user", parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 350 },
+        generationConfig: { temperature: 0.2, maxOutputTokens: 700 },
       }),
       signal: AbortSignal.timeout(45_000),
     },
@@ -98,7 +181,11 @@ async function generateWithGemini(prompt) {
 }
 
 async function answerQuestion(question) {
-  const passages = retrievePassages(question, await loadResumePassages());
+  const [index, queryEmbedding] = await Promise.all([
+    getResumeIndex(),
+    embedQuestion(question),
+  ]);
+  const passages = retrieveEmbeddedPassages(queryEmbedding, index);
   if (passages.length === 0) return { answer: fallbackAnswer, sources: [] };
 
   const answer = await generateWithGemini(makePrompt(question, passages));
